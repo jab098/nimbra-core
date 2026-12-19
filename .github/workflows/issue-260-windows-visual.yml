@@ -1,0 +1,115 @@
+name: Issue 260 Windows dummy-mail visual verification
+on:
+  push:
+    branches: [verify/260-windows-visual]
+permissions:
+  contents: read
+jobs:
+  visual:
+    name: ${{ matrix.variant }} core (${{ matrix.core }}) on Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: before
+            core: d373db15da08f28b52a41b9d04fe4eb2a7dbce20
+          - variant: after
+            core: 5a482bab9ef120b5f411c96be19e7107d2b882d6
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: harness
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: jab098/nimbra-core
+          ref: ${{ matrix.core }}
+          path: core-260-ui/core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nimbra-mail/desktop
+          ref: 7ea0aa49e442c5ae7cb6ffd9528be38f7ab00b9e
+          path: core-260-ui/desktop
+      - name: Prepare local-only test scripts
+        run: |
+          Copy-Item harness/visual/*.py, harness/visual/*.sh -Destination core-260-ui
+          python -m pip install pillow
+      - name: Probe the native Windows desktop capture
+        id: probe
+        continue-on-error: true
+        working-directory: core-260-ui
+        run: python desktop-probe.py
+      - name: Make the patched GPUI
+        if: steps.probe.outcome == 'success' || matrix.variant == 'after'
+        working-directory: core-260-ui/desktop
+        shell: bash
+        run: scripts/gpui-patch.sh sync
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: core-260-ui/desktop
+      - name: Configure the selected core
+        if: steps.probe.outcome == 'success' || matrix.variant == 'after'
+        working-directory: core-260-ui/desktop
+        run: |
+          New-Item -ItemType Directory -Force .cargo | Out-Null
+          @'
+          [patch."https://github.com/nimbra-mail/core"]
+          nimbra-core = { path = "../core/crates/nimbra-core" }
+          '@ | Set-Content .cargo/config.toml
+          cargo metadata --format-version 1 > $null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo tree --features vendored-openssl -i nimbra-core
+      - name: Test the Windows desktop with unmodified candidate integration
+        if: matrix.variant == 'after'
+        working-directory: core-260-ui/desktop
+        run: cargo test --features vendored-openssl
+      - name: Prepare the visual fixture and local test CA
+        if: steps.probe.outcome == 'success'
+        working-directory: core-260-ui
+        shell: bash
+        run: |
+          python prepare-harness.py
+          bash make-certificates.sh
+      - name: Build the isolated test app
+        if: steps.probe.outcome == 'success'
+        working-directory: core-260-ui/desktop
+        run: cargo build --bin nimbra --features vendored-openssl
+      - name: Exercise remote archive and record real Windows test window
+        if: steps.probe.outcome == 'success'
+        working-directory: core-260-ui
+        run: python run-windows.py ${{ matrix.variant }} desktop/target/debug/nimbra.exe
+      - name: Encode captured Windows video
+        if: steps.probe.outcome == 'success' && success()
+        working-directory: core-260-ui
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            $env:Path += ';C:\ProgramData\chocolatey\bin'
+          }
+          ffmpeg -hide_banner -loglevel error -y -framerate 3 -i evidence/frames/%04d.png -vf 'pad=ceil(iw/2)*2:ceil(ih/2)*2' -c:v libx264 -pix_fmt yuv420p -r 30 -crf 20 -movflags +faststart evidence/windows-${{ matrix.variant }}.mp4
+      - name: Upload dummy-account screenshots, recordings and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ matrix.variant }}-dummy-evidence
+          path: |
+            core-260-ui/windows-desktop-probe.png
+            core-260-ui/evidence/*.png
+            core-260-ui/evidence/*.mp4
+            core-260-ui/evidence/*.log
+            core-260-ui/evidence/frames/*.png
+          if-no-files-found: warn
+      - name: Require Windows native visual capture
+        if: steps.probe.outcome != 'success'
+        run: throw 'The runner did not provide a visible native desktop; visual verification is incomplete.'
