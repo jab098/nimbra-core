@@ -739,17 +739,24 @@ impl State {
             for entry in known.messages.values() {
                 gone.remove(&(entry.thread.as_str(), entry.message_id.as_str()));
             }
-            if !gone.is_empty() {
-                self.gmail_inbox_generation += 1;
-                for other in self.folders.values_mut() {
-                    for entry in other.messages.values_mut() {
-                        if gone.contains(&(entry.thread.as_str(), entry.message_id.as_str()))
-                            && let Some(labels) = &mut entry.labels
-                        {
-                            labels.retain(|label| label != "INBOX");
-                        }
+            // Reads begun before are void only when another folder's copy lost its label.
+            let mut corrected = false;
+            for (name, other) in &mut self.folders {
+                if *name == folder.name {
+                    continue;
+                }
+                for entry in other.messages.values_mut() {
+                    if gone.contains(&(entry.thread.as_str(), entry.message_id.as_str()))
+                        && let Some(labels) = &mut entry.labels
+                    {
+                        let before = labels.len();
+                        labels.retain(|label| label != "INBOX");
+                        corrected |= labels.len() < before;
                     }
                 }
+            }
+            if corrected {
+                self.gmail_inbox_generation += 1;
             }
         }
         self.folders.insert(folder.name.clone(), known);
@@ -2715,6 +2722,8 @@ impl Client {
         known.synced = Some(now_secs());
         let changed = fresh || came > 0 || !touched.is_empty();
         if self.servers.is_gmail() && folder.role == Role::Inbox && !removed.is_empty() {
+            // A failed search counts as a match (`confirmed_inbox_removals`), so it never
+            // stops the Inbox's sync.
             removed = confirmed_inbox_removals(&known, removed, |criteria| {
                 Ok(!Self::uid_search(connection, criteria)?.is_empty())
             })?;
@@ -7565,6 +7574,8 @@ fn drop_vanished(
     drop_uids(known, &uids, touched)
 }
 
+/// Takes these UIDs out of the index, noting their threads, and returns the (thread,
+/// Message-ID) of each message taken out, for `drop_gone` and `drop_vanished`.
 fn drop_uids(
     known: &mut Indexed,
     uids: &[u32],
@@ -7583,8 +7594,10 @@ fn drop_uids(
 /// Another copy of a removed message may be outside the Inbox index, among messages it
 /// could not read, or one that arrived since its last read. Confirm absence by Message-ID
 /// before changing that message's labels in other folders.
+///
 /// One search for a batch of removals; a match is checked individually to find which
-/// message is still in Inbox. Known surviving copies need no search.
+/// message is still in Inbox. Known surviving copies need no search. A search that fails
+/// counts as a match: the labels stay, and the rest of the sync goes on.
 fn confirmed_inbox_removals(
     known: &Indexed,
     removed: Vec<(String, String)>,
@@ -7603,25 +7616,57 @@ fn confirmed_inbox_removals(
             Some((identity, format!("HEADER Message-ID {id}")))
         })
         .collect();
+    // A search the server refuses (or a connection that broke) keeps the labels.
+    let mut matches = |criteria: &str| has_match(criteria).unwrap_or(true);
     let mut gone = Vec::new();
-    for batch in candidates.chunks(32) {
+    for batch in candidates.chunks(32).flat_map(by_length) {
         crate::quota::go_on()?;
         let criteria = batch
             .iter()
             .map(|(_, criteria)| criteria.clone())
             .reduce(|right, left| format!("OR {left} {right}"))
             .expect("a chunk is nonempty");
-        if !has_match(&criteria)? {
+        if !matches(&criteria) {
             gone.extend(batch.iter().map(|(identity, _)| identity.clone()));
         } else if batch.len() > 1 {
             for (identity, criteria) in batch {
-                if !has_match(criteria)? {
+                if !matches(criteria) {
                     gone.push(identity.clone());
                 }
             }
         }
     }
     Ok(gone)
+}
+
+/// The most bytes of criteria one batched Message-ID search sends: a server may refuse a
+/// long command, and a Message-ID can be up to 998 characters.
+const REMOVAL_SEARCH_BYTES: usize = 4096;
+
+/// A batch of searches split so each part's ORed criteria stay within
+/// `REMOVAL_SEARCH_BYTES`. One criterion longer than that is searched on its own.
+fn by_length<T>(batch: &[(T, String)]) -> Vec<&[(T, String)]> {
+    let mut parts = Vec::new();
+    let (mut start, mut length) = (0, 0);
+    for (i, (_, criteria)) in batch.iter().enumerate() {
+        // Each criterion after a part's first adds "OR " and a space.
+        let added = if i > start {
+            criteria.len() + 4
+        } else {
+            criteria.len()
+        };
+        if i > start && length + added > REMOVAL_SEARCH_BYTES {
+            parts.push(&batch[start..i]);
+            start = i;
+            length = criteria.len();
+        } else {
+            length += added;
+        }
+    }
+    if start < batch.len() {
+        parts.push(&batch[start..]);
+    }
+    parts
 }
 
 /// The UIDs of the selected folder's newest `count` messages, oldest first, and whether
@@ -14060,6 +14105,123 @@ mod tests {
             confirmed_inbox_removals(&empty, vec![gone.clone()], |_| Ok(false)).unwrap(),
             [gone]
         );
+    }
+
+    #[test]
+    fn a_failed_gmail_inbox_search_keeps_the_labels() {
+        let gone = ("t1".to_string(), "<gone@example.com>".to_string());
+        let refused = ("t2".to_string(), "<refused@example.com>".to_string());
+        // The server refuses every search: nothing is confirmed, and nothing errors.
+        let removed = confirmed_inbox_removals(
+            &Indexed::default(),
+            vec![gone.clone(), refused.clone()],
+            |_| Err(anyhow!("BAD")),
+        )
+        .unwrap();
+        assert!(removed.is_empty());
+        // The batch matches, and one message's own search fails: only the other is gone.
+        let removed = confirmed_inbox_removals(
+            &Indexed::default(),
+            vec![gone.clone(), refused],
+            |criteria| {
+                if criteria.starts_with("OR ") {
+                    Ok(true)
+                } else if criteria.contains("refused") {
+                    Err(anyhow!("BAD"))
+                } else {
+                    Ok(false)
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(removed, [gone]);
+
+        // In the index: the copy in All Mail keeps its Inbox label.
+        let inbox = folder("INBOX", Role::Inbox);
+        let all = folder("[Gmail]/All Mail", Role::All);
+        let message = Entry {
+            labels: Some(vec!["INBOX".into()]),
+            ..entry("<refused@example.com>", "t2", 1_000, true)
+        };
+        let mut state = State::default();
+        let mut known = Indexed {
+            messages: [(5, message.clone())].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(state.keep_folder(&inbox, known.clone(), true, 0, &[]));
+        let all_index = Indexed {
+            messages: [(1, message)].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(state.keep_folder(&all, all_index, true, 0, &[]));
+        let removed = drop_gone(&mut known, &HashSet::new(), &mut Vec::new());
+        let removed = confirmed_inbox_removals(&known, removed, |_| Err(anyhow!("BAD"))).unwrap();
+        assert!(state.keep_folder(&inbox, known, true, 0, &removed));
+        assert!(in_gmail_inbox(&state.folders[&all.name].messages[&1]));
+        assert_eq!(state.gmail_inbox_generation, 0);
+    }
+
+    #[test]
+    fn gmail_inbox_removal_searches_stay_under_the_byte_cap() {
+        // Message-IDs can be up to 998 characters: 32 in one OR would be about 32 KB.
+        let removed: Vec<(String, String)> = (0..32)
+            .map(|i| {
+                let id = format!("<{i:02}{}@example.com>", "x".repeat(960));
+                (format!("t{i}"), id)
+            })
+            .collect();
+        let none = Indexed::default();
+        let mut searches = Vec::new();
+        let confirmed = confirmed_inbox_removals(&none, removed.clone(), |criteria| {
+            searches.push(criteria.to_string());
+            Ok(false)
+        });
+        assert_eq!(confirmed.unwrap(), removed);
+        // Each criterion is 996 bytes: four make 3996 with their ORs, five would not fit.
+        assert_eq!(searches.len(), 8);
+        for criteria in &searches {
+            assert!(criteria.len() <= REMOVAL_SEARCH_BYTES);
+            assert!(criteria.starts_with("OR "));
+            assert_eq!(criteria.matches("HEADER Message-ID").count(), 4);
+        }
+    }
+
+    #[test]
+    fn a_gmail_inbox_removal_held_nowhere_else_keeps_reads_in_flight() {
+        let inbox = folder("INBOX", Role::Inbox);
+        let all = folder("[Gmail]/All Mail", Role::All);
+        let with_inbox = |id| Entry {
+            labels: Some(vec!["INBOX".into()]),
+            ..entry(id, "t", 1_000, true)
+        };
+        let mut state = State::default();
+        let mut known = Indexed {
+            messages: [(5, with_inbox("<gone@example.com>"))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        assert!(state.keep_folder(&inbox, known.clone(), true, 0, &[]));
+        // All Mail has another message, and this one's copy already without the label.
+        let filed = Entry {
+            labels: Some(vec![label_id("Work")]),
+            ..entry("<gone@example.com>", "t", 1_000, true)
+        };
+        let all_index = Indexed {
+            messages: [(1, with_inbox("<other@example.com>")), (2, filed)]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        assert!(state.keep_folder(&all, all_index, true, 0, &[]));
+        let removed = drop_gone(&mut known, &HashSet::new(), &mut Vec::new());
+        assert_eq!(removed.len(), 1);
+        assert!(state.keep_folder(&inbox, known, true, 0, &removed));
+        // No label changed anywhere else, so a read of All Mail begun before still lands.
+        assert_eq!(state.gmail_inbox_generation, 0);
+        let all_index = state.folders[&all.name].clone();
+        assert!(state.keep_folder(&all, all_index, true, 0, &[]));
+        assert!(in_gmail_inbox(&state.folders[&all.name].messages[&1]));
     }
 
     #[test]
