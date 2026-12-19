@@ -1,0 +1,10 @@
+test imap_mail::tests::a_gmail_inbox_removal_checks_for_copies_outside_the_index ... ok
+test imap_mail::tests::an_index_read_cannot_land_in_a_renumbered_folder ... ok
+test imap_mail::tests::gmail_inbox_reconciliation_only_removes_messages_confirmed_absent ... ok
+test imap_mail::tests::gmail_remote_archive_does_not_reappear_from_an_older_all_mail_index ... ok
+test result: ok. 1197 passed; 0 failed; 44 ignored; 0 measured; 0 filtered out; finished in 26.24s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 73 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

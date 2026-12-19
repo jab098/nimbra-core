@@ -1,0 +1,7 @@
+{"time": 1797676959.061578, "event": "background-body-delay", "seconds": 15.0}
+{"time": 1797676961.709615, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2]]}
+{"time": 1797676968.918727, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2], [3, 4]]}
+{"time": 1797676969.510119, "event": "background-body-delay", "seconds": 15.0}
+{"time": 1797676972.173155, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2]]}
+{"time": 1797676980.437581, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2], [3, 5]]}
+{"time": 1797676982.7587829, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2]]}
