@@ -23,5 +23,5 @@ subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid,issuer
 CONF
 openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/ca.key -out certs/ca.pem -days 2 -config certs/ca.cnf
-openssl req -newkey rsa:2048 -nodes -keyout certs/server.key -out certs/server.csr -subj '/CN=localhost'
+MSYS2_ARG_CONV_EXCL='*' openssl req -newkey rsa:2048 -nodes -keyout certs/server.key -out certs/server.csr -subj '/CN=localhost'
 openssl x509 -req -in certs/server.csr -CA certs/ca.pem -CAkey certs/ca.key -CAcreateserial -out certs/server.pem -days 2 -extfile certs/server-ext.cnf
