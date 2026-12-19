@@ -1,0 +1,65 @@
+name: Issue 260 Windows verification
+on:
+  push:
+    branches: [verify/260-windows]
+permissions:
+  contents: read
+jobs:
+  core:
+    name: Core tests (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Test the shared core with dummy mail
+        run: cargo test --workspace --locked
+  desktop:
+    name: Desktop build and tests (Windows, local patched core)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nimbra-mail/desktop
+          ref: 7ea0aa49e442c5ae7cb6ffd9528be38f7ab00b9e
+          path: desktop
+      - name: Make the patched GPUI
+        working-directory: desktop
+        shell: bash
+        run: scripts/gpui-patch.sh sync
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: desktop
+      - name: Use the candidate core
+        working-directory: desktop
+        run: |
+          New-Item -ItemType Directory -Force .cargo | Out-Null
+          @'
+          [patch."https://github.com/nimbra-mail/core"]
+          nimbra-core = { path = "../core/crates/nimbra-core" }
+          '@ | Set-Content .cargo/config.toml
+          cargo metadata --format-version 1 > $null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo tree --features vendored-openssl -p nimbra-core
+      - name: Test the desktop app with dummy mail
+        working-directory: desktop
+        run: cargo test --features vendored-openssl
+      - name: Build the Windows desktop app
+        working-directory: desktop
+        run: cargo build --features vendored-openssl
