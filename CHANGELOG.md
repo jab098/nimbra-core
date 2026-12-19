@@ -4,6 +4,9 @@ Changes to the mail engine (the `nimbra-core` crate) and its Swift API (the `Nim
 
 ## [Unreleased]
 
+### Fixed
+- Gmail over IMAP: mail marked Done on another device leaves the Inbox when its removal is read, even while All Mail is being downloaded ([#260](https://github.com/nimbra-mail/core/issues/260)).
+
 ## [0.1.100] - 2026-12-19
 
 ### Breaking
