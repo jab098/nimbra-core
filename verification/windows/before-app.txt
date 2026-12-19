@@ -1,0 +1,24 @@
+nimbra 0.1.74 started (Windows 11)
+issue260: local dummy mailbox configured
+nimbra: cannot check notification permission (HRESULT(0x80070490))
+nimbra: cannot check notification permission (HRESULT(0x80070490))
+nimbra: cannot check notification permission (HRESULT(0x80070490))
+nimbra: notifications allowed=None
+nimbra: indexed Inbox (3 of 3 messages) in 10 ms
+nimbra: Inbox from the kept mail (0 changed threads)
+nimbra: Inbox listed (3 threads, 0 already in memory, 1 sidebar counts)
+nimbra: older mail: listing conversations (0 threads, 0 messages listed, 0 without their messages)
+nimbra: indexed All (4 of 4 messages) in 4 ms
+nimbra: indexed Sent (0 of 0 messages) in 0 ms
+nimbra: indexed Drafts (0 of 0 messages) in 0 ms
+nimbra: older mail: downloading messages (4 threads, 0 messages listed, 4 without their messages)
+nimbra: prefetched 2 threads
+nimbra: Inbox from the kept mail (3 changed threads)
+nimbra: Inbox listed (3 threads, 2 already in memory, 3 sidebar counts)
+nimbra: older mail: downloading messages (4 threads, 0 messages listed, 2 without their messages)
+nimbra: Inbox from the kept mail (0 changed threads)
+nimbra: Inbox listed (3 threads, 2 already in memory, 3 sidebar counts)
+issue260: view=Inbox, rows=["Project checkpoint", "Design review", "Meeting notes"]
+nimbra: Inbox from the kept mail (1 changed threads)
+nimbra: Inbox listed (3 threads, 2 already in memory, 3 sidebar counts)
+issue260: view=Inbox, rows=["Project checkpoint", "Design review", "Meeting notes"]

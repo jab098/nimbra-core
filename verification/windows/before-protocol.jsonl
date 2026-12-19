@@ -1,0 +1,74 @@
+{"time": 1797679410.586701, "event": "ready", "inbox": [1, 2, 3]}
+{"time": 1797679410.9679031, "event": "request", "folder": null, "command": "LOGIN", "arguments": "<dummy sign-in>"}
+{"time": 1797679410.9692626, "event": "request", "folder": null, "command": "CAPABILITY", "arguments": ""}
+{"time": 1797679410.9699178, "event": "request", "folder": null, "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.1529133, "event": "request", "folder": null, "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.1529133, "event": "request", "folder": null, "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.1546803, "event": "request", "folder": null, "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.1561983, "event": "request", "folder": null, "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679411.156745, "event": "request", "folder": "INBOX", "command": "FETCH", "arguments": "1:* UID"}
+{"time": 1797679411.1607919, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:3 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.2048> BODYSTRUCTURE X-GM-LABELS)"}
+{"time": 1797679411.2548704, "event": "request", "folder": "INBOX", "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.2558417, "event": "request", "folder": "INBOX", "command": "CLOSE", "arguments": ""}
+{"time": 1797679411.2558417, "event": "request", "folder": null, "command": "LOGIN", "arguments": "<dummy sign-in>"}
+{"time": 1797679411.2558417, "event": "request", "folder": "INBOX", "command": "STATUS", "arguments": "\"INBOX\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.2558417, "event": "request", "folder": null, "command": "SELECT", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679411.2558417, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679411.2558417, "event": "request", "folder": "[Gmail]/All Mail", "command": "FETCH", "arguments": "1:* UID"}
+{"time": 1797679411.2558417, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:* (UID FLAGS X-GM-LABELS)"}
+{"time": 1797679411.257853, "event": "request", "folder": "[Gmail]/All Mail", "command": "UID FETCH", "arguments": "101:104 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.2048> BODYSTRUCTURE X-GM-LABELS)"}
+{"time": 1797679411.257853, "event": "request", "folder": "INBOX", "command": "STATUS", "arguments": "\"[Gmail]/Drafts\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.2598734, "event": "request", "folder": "INBOX", "command": "STATUS", "arguments": "\"[Gmail]/Spam\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.2598734, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679411.2598734, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:* (UID FLAGS X-GM-LABELS)"}
+{"time": 1797679411.263903, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"[Gmail]/Sent Mail\""}
+{"time": 1797679411.263903, "event": "request", "folder": "[Gmail]/Sent Mail", "command": "SELECT", "arguments": "\"[Gmail]/Drafts\""}
+{"time": 1797679411.2674444, "event": "request", "folder": "[Gmail]/All Mail", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679411.2674444, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1 (UID BODY.PEEK[])"}
+{"time": 1797679411.2680082, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "2 (UID BODY.PEEK[])"}
+{"time": 1797679411.3738337, "event": "request", "folder": "[Gmail]/Drafts", "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.3748083, "event": "request", "folder": "INBOX", "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679411.3748083, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"INBOX\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.375595, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679411.375595, "event": "request", "folder": "[Gmail]/Drafts", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679411.375595, "event": "request", "folder": "[Gmail]/All Mail", "command": "UID FETCH", "arguments": "104 (UID BODY.PEEK[])"}
+{"time": 1797679411.375595, "event": "background-body-delay", "seconds": 20.0}
+{"time": 1797679411.375595, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:* (UID FLAGS X-GM-LABELS)"}
+{"time": 1797679411.375595, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"[Gmail]/Sent Mail\""}
+{"time": 1797679411.3768654, "event": "request", "folder": "[Gmail]/Sent Mail", "command": "SELECT", "arguments": "\"[Gmail]/Drafts\""}
+{"time": 1797679411.3768654, "event": "request", "folder": "[Gmail]/Drafts", "command": "CLOSE", "arguments": ""}
+{"time": 1797679411.3768654, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Drafts\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.3776093, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Spam\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.387698, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"INBOX\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.387698, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Drafts\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.387698, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Spam\" (MESSAGES UNSEEN)"}
+{"time": 1797679411.971804, "event": "request", "folder": null, "command": "CAPABILITY", "arguments": ""}
+{"time": 1797679411.9723608, "event": "request", "folder": null, "command": "LOGIN", "arguments": "<dummy sign-in>"}
+{"time": 1797679411.9723608, "event": "request", "folder": null, "command": "SELECT", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679411.9723608, "event": "request", "folder": "[Gmail]/All Mail", "command": "EXAMINE", "arguments": "INBOX"}
+{"time": 1797679411.9729187, "event": "request", "folder": "INBOX", "command": "UID SEARCH", "arguments": "HEADER Message-ID \"<issue260-3@example.com>\""}
+{"time": 1797679411.9734745, "event": "request", "folder": "INBOX", "command": "EXAMINE", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679411.9734745, "event": "request", "folder": "[Gmail]/All Mail", "command": "UID FETCH", "arguments": "103 (UID X-GM-LABELS)"}
+{"time": 1797679411.9734745, "event": "request", "folder": "[Gmail]/All Mail", "command": "LOGOUT", "arguments": ""}
+{"time": 1797679414.0621796, "event": "request", "folder": null, "command": "CAPABILITY", "arguments": ""}
+{"time": 1797679414.0621796, "event": "request", "folder": null, "command": "LOGIN", "arguments": "<dummy sign-in>"}
+{"time": 1797679414.0621796, "event": "request", "folder": null, "command": "SELECT", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679414.0621796, "event": "request", "folder": "[Gmail]/All Mail", "command": "UID STORE", "arguments": "103 -X-GM-LABELS (\\Inbox)"}
+{"time": 1797679414.0621796, "event": "other-device-label-change", "messages": [3], "inbox": [[1, 1], [2, 2]]}
+{"time": 1797679414.0621796, "event": "request", "folder": "[Gmail]/All Mail", "command": "EXAMINE", "arguments": "INBOX"}
+{"time": 1797679414.0621796, "event": "request", "folder": "INBOX", "command": "UID SEARCH", "arguments": "HEADER Message-ID \"<issue260-3@example.com>\""}
+{"time": 1797679414.063396, "event": "request", "folder": "INBOX", "command": "EXAMINE", "arguments": "\"[Gmail]/All Mail\""}
+{"time": 1797679414.063396, "event": "request", "folder": "[Gmail]/All Mail", "command": "UID FETCH", "arguments": "103 (UID X-GM-LABELS)"}
+{"time": 1797679414.063396, "event": "request", "folder": "[Gmail]/All Mail", "command": "LOGOUT", "arguments": ""}
+{"time": 1797679415.695105, "event": "request", "folder": "[Gmail]/Drafts", "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679415.6961105, "event": "request", "folder": "[Gmail]/Drafts", "command": "LIST", "arguments": "\"\" *"}
+{"time": 1797679415.697117, "event": "request", "folder": "[Gmail]/Drafts", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679415.697117, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:* (UID FLAGS X-GM-LABELS)"}
+{"time": 1797679415.702188, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"INBOX\""}
+{"time": 1797679415.702188, "event": "request", "folder": "INBOX", "command": "UID FETCH", "arguments": "1:* (UID FLAGS X-GM-LABELS)"}
+{"time": 1797679415.702188, "event": "request", "folder": "INBOX", "command": "SELECT", "arguments": "\"[Gmail]/Sent Mail\""}
+{"time": 1797679415.7031796, "event": "request", "folder": "[Gmail]/Sent Mail", "command": "SELECT", "arguments": "\"[Gmail]/Drafts\""}
+{"time": 1797679415.7082415, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"INBOX\" (MESSAGES UNSEEN)"}
+{"time": 1797679415.7082415, "event": "request", "folder": "[Gmail]/Drafts", "command": "CLOSE", "arguments": ""}
+{"time": 1797679415.7082415, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Drafts\" (MESSAGES UNSEEN)"}
+{"time": 1797679415.7082415, "event": "request", "folder": "[Gmail]/Drafts", "command": "STATUS", "arguments": "\"[Gmail]/Spam\" (MESSAGES UNSEEN)"}

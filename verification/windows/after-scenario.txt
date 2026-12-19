@@ -1,0 +1,17 @@
+issue260: view=Inbox, rows=["Project checkpoint", "Design review", "Meeting notes"]
+status: Canonical dummy Inbox target UID: 3
+Canonical dummy All Mail target: [b'3 (UID 103 X-GM-LABELS (\\Inbox))']
+
+archive: Canonical dummy Inbox target UID: absent
+Canonical dummy All Mail target: [b'3 (UID 103 X-GM-LABELS ())']
+
+issue260: view=Inbox, rows=["Design review", "Meeting notes"]
+issue260: view=Done, rows=["Already archived", "Project checkpoint"]
+restore: Canonical dummy Inbox target UID: 4
+Canonical dummy All Mail target: [b'3 (UID 103 X-GM-LABELS (\\Inbox))']
+
+issue260: view=Inbox, rows=["Project checkpoint", "Design review", "Meeting notes"]
+archive: Canonical dummy Inbox target UID: absent
+Canonical dummy All Mail target: [b'3 (UID 103 X-GM-LABELS ())']
+
+issue260: view=Inbox, rows=["Design review", "Meeting notes"]

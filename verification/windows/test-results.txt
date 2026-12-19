@@ -1,0 +1,10 @@
+Windows 11, native x64 MSVC builds
+Candidate core 5a482bab9ef120b5f411c96be19e7107d2b882d6
+Baseline core d373db15da08f28b52a41b9d04fe4eb2a7dbce20
+Desktop 7ea0aa49e442c5ae7cb6ffd9528be38f7ab00b9e
+
+Core workspace (vendored SQLCipher OpenSSL): 1,196 core library + 73 FFI = 1,269 passed; 48 ignored; zero failures. Successful workflow https://github.com/jab098/nimbra-core/actions/runs/50480253432
+Desktop (unmodified desktop integrated with candidate core, vendored-openssl): 1,090 + 2 = 1,092 passed; 4 ignored; zero failures. Test step succeeded in https://github.com/jab098/nimbra-core/actions/runs/50478114304/job/155754008884 (subsequent certificate preparation failed in that earlier workflow).
+Final before/after dummy-mail app builds, archive, refresh, restoration, repeated archive and Windows screen capture: passed. https://github.com/jab098/nimbra-core/actions/runs/50480208765
+
+Initial harness failures repaired: core checkout line endings, OpenSSL setup, Python IMAP folder quoting, GPU window capture. Production candidate unchanged.
