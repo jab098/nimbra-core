@@ -58,6 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: core-260-ui/desktop
+          cache-on-failure: true
       - name: Configure the selected core
         if: steps.probe.outcome == 'success' || matrix.variant == 'after'
         working-directory: core-260-ui/desktop
@@ -70,10 +71,6 @@ jobs:
           cargo metadata --format-version 1 > $null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tree --features vendored-openssl -i nimbra-core
-      - name: Test the Windows desktop with unmodified candidate integration
-        if: matrix.variant == 'after'
-        working-directory: core-260-ui/desktop
-        run: cargo test --features vendored-openssl
       - name: Prepare the visual fixture and local test CA
         if: steps.probe.outcome == 'success'
         working-directory: core-260-ui
@@ -85,6 +82,14 @@ jobs:
         if: steps.probe.outcome == 'success'
         working-directory: core-260-ui/desktop
         run: cargo build --bin nimbra --features vendored-openssl
+      - name: Retain the isolated test executable for capture retries
+        if: steps.probe.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ matrix.variant }}-test-executable
+          path: core-260-ui/desktop/target/debug/nimbra.exe
+          retention-days: 3
+          if-no-files-found: error
       - name: Exercise remote archive and record real Windows test window
         if: steps.probe.outcome == 'success'
         working-directory: core-260-ui

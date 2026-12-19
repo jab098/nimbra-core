@@ -163,15 +163,15 @@ def remote(action):
     cert=ROOT/'certs'/'ca.pem';ctx=ssl.create_default_context(cafile=str(cert))
     with imaplib.IMAP4_SSL('127.0.0.1',PORT,ssl_context=ctx) as client:
         client.login('qa@example.com','dummy-local-fixture-password')
-        client.select('[Gmail]/All Mail')
+        assert client.select('"[Gmail]/All Mail"')[0] == 'OK'
         if action in ('archive','restore'):
             op='-X-GM-LABELS' if action=='archive' else '+X-GM-LABELS'
             typ,data=client.uid('STORE',str(100+TARGET),op,r'(\Inbox)')
             assert typ=='OK', (typ,data)
-        client.select('INBOX',readonly=True)
+        assert client.select('INBOX',readonly=True)[0] == 'OK'
         typ,data=client.uid('SEARCH',None,'HEADER','Message-ID',f'"<issue260-{TARGET}@example.com>"')
         print(f'Canonical dummy Inbox target UID: {data[0].decode() or "absent"}')
-        client.select('[Gmail]/All Mail',readonly=True)
+        assert client.select('"[Gmail]/All Mail"',readonly=True)[0] == 'OK'
         print('Canonical dummy All Mail target:',client.uid('FETCH',str(100+TARGET),'(UID X-GM-LABELS)')[1])
 
 if __name__=='__main__':

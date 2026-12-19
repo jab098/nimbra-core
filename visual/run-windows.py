@@ -41,16 +41,20 @@ def window_of(pid):
     return max(chosen,key=lambda v:v[1])[0] if chosen else None
 
 def shot(hwnd,path):
-    # Hosted runner with no personal windows. Prefer capture of the fixture HWND itself.
-    try:
-        im=ImageGrab.grab(window=hwnd).convert('RGB')
-        if min(im.size)<300 or max(ImageStat.Stat(im).stddev)<4:raise RuntimeError('Window image empty')
-    except Exception:
-        if owner(user32.GetForegroundWindow())!=proc.pid:
-            user32.SetForegroundWindow(hwnd);time.sleep(.1)
-        assert owner(user32.GetForegroundWindow())==proc.pid,'Fixture is not foreground for screen capture'
-        x,y,r,b=bounds(hwnd); im=ImageGrab.grab(bbox=(max(0,x),max(0,y),min(r,user32.GetSystemMetrics(0)),min(b,user32.GetSystemMetrics(1)))).convert('RGB')
-        assert max(ImageStat.Stat(im).stddev)>4,'Blank test window screenshot'
+    # PrintWindow returns a black surface for hardware-accelerated GPUI windows on Windows.
+    # Capture the foreground window's real desktop pixels instead.
+    if owner(user32.GetForegroundWindow()) != proc.pid:
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(.2)
+    assert owner(user32.GetForegroundWindow()) == proc.pid, 'Fixture is not foreground for screen capture'
+    x,y,r,b = bounds(hwnd)
+    screen = ImageGrab.grab().convert('RGB')
+    im = screen.crop((max(0,x),max(0,y),min(r,screen.width),min(b,screen.height)))
+    margin_x,margin_y = im.width//12,im.height//12
+    content = im.crop((margin_x,margin_y,im.width-margin_x,im.height-margin_y))
+    if min(im.size)<300 or max(ImageStat.Stat(content).stddev)<5:
+        screen.save(out/'capture-diagnostic.png')
+        raise RuntimeError('The native window content is blank')
     im.save(path)
 
 def remote(command):
@@ -86,7 +90,7 @@ with server_log.open('w') as server_stream, app_log.open('w') as app_stream:
             user32.SetWindowPos(hwnd,wt.HWND(-1),8,24,width,height,0);user32.SetForegroundWindow(hwnd)
             wait_for(lambda:'indexed All' in log_text() and 'Inbox listed (3 threads' in log_text(),'Inbox and All Mail indexed')
             snapshot('initial','rows=["Project checkpoint", "Design review", "Meeting notes"]')
-            shot(hwnd,out/'initial.png');assert 'target UID: 3' in remote('status')
+            time.sleep(.4);shot(hwnd,out/'initial.png');assert 'target UID: 3' in remote('status')
             start=time.monotonic();n=0;archived=False;refreshed=False;checked=False
             while time.monotonic()-start<11:
                 t=time.monotonic()-start
