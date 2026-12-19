@@ -610,6 +610,10 @@ struct State {
     format: u32,
     /// By folder name.
     folders: HashMap<String, Indexed>,
+    /// Changes when an Inbox removal corrects Gmail's labels in other folders. An index
+    /// read begun before that correction must be read again, not replace those labels.
+    #[serde(skip)]
+    gmail_inbox_generation: u64,
     /// The feed's position.
     seq: u64,
     /// Changes: position, thread, and whether it was an unread message arriving (`Arrival`).
@@ -683,6 +687,7 @@ impl Default for State {
         State {
             format: INDEX_FORMAT,
             folders: HashMap::new(),
+            gmail_inbox_generation: 0,
             seq: 0,
             log: VecDeque::new(),
             origins: HashMap::new(),
@@ -695,6 +700,62 @@ impl Default for State {
 }
 
 impl State {
+    /// The folder a read was for, only if neither its UID namespace nor the Gmail Inbox
+    /// membership it read with has changed while the read was on the server.
+    fn folder_for_read(
+        &mut self,
+        name: &str,
+        validity: u32,
+        generation: u64,
+    ) -> Option<&mut Indexed> {
+        if self.gmail_inbox_generation != generation {
+            return None;
+        }
+        self.folders
+            .get_mut(name)
+            .filter(|known| known.uid_validity == validity)
+    }
+
+    /// Publishes a folder's new index. On Gmail, a UID confirmed gone from the Inbox
+    /// takes its message's Inbox label off every indexed copy too. An older copy in All
+    /// Mail would otherwise put it back in the Inbox's rows and the change feed's rows.
+    fn keep_folder(
+        &mut self,
+        folder: &Folder,
+        known: Indexed,
+        gmail: bool,
+        generation: u64,
+        removed: &[(String, String)],
+    ) -> bool {
+        if self.gmail_inbox_generation != generation {
+            return false;
+        }
+        if gmail && folder.role == Role::Inbox && !removed.is_empty() {
+            let mut gone: HashSet<(&str, &str)> = removed
+                .iter()
+                .map(|(thread, message)| (thread.as_str(), message.as_str()))
+                .collect();
+            // Another UID of the same message may still be here (or have just arrived).
+            for entry in known.messages.values() {
+                gone.remove(&(entry.thread.as_str(), entry.message_id.as_str()));
+            }
+            if !gone.is_empty() {
+                self.gmail_inbox_generation += 1;
+                for other in self.folders.values_mut() {
+                    for entry in other.messages.values_mut() {
+                        if gone.contains(&(entry.thread.as_str(), entry.message_id.as_str()))
+                            && let Some(labels) = &mut entry.labels
+                        {
+                            labels.retain(|label| label != "INBOX");
+                        }
+                    }
+                }
+            }
+        }
+        self.folders.insert(folder.name.clone(), known);
+        true
+    }
+
     /// The index kept in the store, as this version takes it up: one in an older format
     /// (`INDEX_FORMAT`) starts afresh, keeping only where trashed threads came from. Its
     /// feed moves past every point it gave with an empty log, so a sync point from before
@@ -2457,9 +2518,32 @@ impl Client {
         folder: &Folder,
         sweep: bool,
     ) -> Result<bool> {
-        let started = std::time::Instant::now();
         let lock = self.folder_lock(&folder.name);
         let _indexing = lock.lock().unwrap();
+        loop {
+            crate::quota::go_on()?;
+            if let Some(changed) = self.sync_folder_once(connection, folder, sweep)? {
+                return Ok(changed);
+            }
+        }
+    }
+
+    /// None when an Inbox change corrected Gmail's cached labels while this folder was
+    /// being read. Read it again against the corrected index.
+    fn sync_folder_once(
+        &self,
+        connection: &mut Connection,
+        folder: &Folder,
+        sweep: bool,
+    ) -> Result<Option<bool>> {
+        let started = std::time::Instant::now();
+        let (mut known, generation) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.folders.get(&folder.name).cloned().unwrap_or_default(),
+                state.gmail_inbox_generation,
+            )
+        };
         let mailbox = Self::select(connection, &folder.name)?;
         let validity = mailbox.uid_validity.unwrap_or(0);
         let next = mailbox.uid_next.unwrap_or(0);
@@ -2470,22 +2554,15 @@ impl Client {
                 .highest_mod_seq
                 .filter(|_| connection.abilities.condstore),
         };
-        let mut known = self
-            .state
-            .lock()
-            .unwrap()
-            .folders
-            .get(&folder.name)
-            .cloned()
-            .unwrap_or_default();
         let sweep = sweep && now.mod_seq.is_some();
         if !sweep && stands(&known, validity, now) {
             self.looked_at(&folder.name);
-            return Ok(false);
+            return Ok(Some(false));
         }
         let fresh = known.uid_validity != validity || known.uid_next == 0;
         let uncounted = known.messages.values().any(Entry::unlooked);
         let mut touched: Vec<(String, bool)> = Vec::new();
+        let mut removed = Vec::new();
         // A folder looked at for the first time: its messages are no change to anything
         // listed, except to threads already indexed elsewhere (a label they have, a reply).
         // A large account would otherwise flood the feed with every message of every
@@ -2510,6 +2587,9 @@ impl Client {
             for (uid, entry) in self.fetch_rows(connection, folder, &uids)? {
                 touched.push((entry.thread.clone(), false));
                 known.messages.insert(uid, entry);
+            }
+            if connection.validity != validity {
+                return Ok(None);
             }
             // For the debug log: which kind of folder, never its name (a label's name is
             // the user's own).
@@ -2541,6 +2621,9 @@ impl Client {
                     touched.push((entry.thread.clone(), arrival));
                     known.messages.insert(uid, entry);
                 }
+                if connection.validity != validity {
+                    return Ok(None);
+                }
             }
             if known.oldest > 0 && !known.messages.is_empty() {
                 let range = known.looked_at();
@@ -2562,7 +2645,7 @@ impl Client {
                             )?;
                             take_flags(&mut known, &fetched, &mut touched);
                             let gone = vanished(connection.session.take_all_unsolicited());
-                            drop_vanished(&mut known, &gone, &mut touched);
+                            removed.extend(drop_vanished(&mut known, &gone, &mut touched));
                         }
                     }
                     // CONDSTORE, and known since when: what changed, then what went.
@@ -2579,14 +2662,14 @@ impl Client {
                         }
                         if may_have_gone(known.exists, came, now.exists) {
                             let present = connection.session.uid_search(format!("UID {range}"))?;
-                            drop_gone(&mut known, &present, &mut touched);
+                            removed.extend(drop_gone(&mut known, &present, &mut touched));
                         }
                     }
                     // Flags and what went, for everything indexed.
                     _ => {
                         let fetched = connection.session.uid_fetch(&range, flags)?;
                         let present = take_flags(&mut known, &fetched, &mut touched);
-                        drop_gone(&mut known, &present, &mut touched);
+                        removed.extend(drop_gone(&mut known, &present, &mut touched));
                     }
                 }
                 // What CONDSTORE may have left out: the newest flags, all of them, and which
@@ -2609,12 +2692,15 @@ impl Client {
                             .filter(|uid| !present.contains(uid))
                             .map(|uid| *uid..=*uid)
                             .collect();
-                        drop_vanished(&mut known, &gone, &mut touched);
+                        removed.extend(drop_vanished(&mut known, &gone, &mut touched));
                     }
                 }
             }
             if uncounted {
                 recheck_attachments(self, connection, &folder.name, &mut known, &mut touched)?;
+            }
+            if connection.validity != validity {
+                return Ok(None);
             }
             let (next_uid, next_exists) =
                 next_uid_cursor(known.uid_next, known.exists, next, now.exists, max_found);
@@ -2628,6 +2714,11 @@ impl Client {
         known.mod_seq = now.mod_seq;
         known.synced = Some(now_secs());
         let changed = fresh || came > 0 || !touched.is_empty();
+        if self.servers.is_gmail() && folder.role == Role::Inbox && !removed.is_empty() {
+            removed = confirmed_inbox_removals(&known, removed, |criteria| {
+                Ok(!Self::uid_search(connection, criteria)?.is_empty())
+            })?;
+        }
         let mut state = self.state.lock().unwrap();
         if first_look {
             let elsewhere: HashSet<&str> = state
@@ -2638,7 +2729,9 @@ impl Client {
                 .collect();
             touched.retain(|(thread, _)| elsewhere.contains(thread.as_str()));
         }
-        state.folders.insert(folder.name.clone(), known);
+        if !state.keep_folder(folder, known, self.servers.is_gmail(), generation, &removed) {
+            return Ok(None);
+        }
         let mut noted = HashSet::new();
         for (thread, arrival) in touched {
             if noted.insert((thread.clone(), arrival)) {
@@ -2650,7 +2743,7 @@ impl Client {
                 state.note(&thread, kind);
             }
         }
-        Ok(changed)
+        Ok(Some(changed))
     }
 
     /// Makes the previews of the rows whose own were short (`preview_due`) again, on the
@@ -2798,21 +2891,40 @@ impl Client {
         }
         let lock = self.folder_lock(&folder.name);
         let _indexing = lock.lock().unwrap();
+        loop {
+            crate::quota::go_on()?;
+            if let Some(extended) = self.extend_folder_once(connection, folder)? {
+                return Ok(extended);
+            }
+        }
+    }
+
+    fn extend_folder_once(
+        &self,
+        connection: &mut Connection,
+        folder: &Folder,
+    ) -> Result<Option<bool>> {
         // As it is now the folder is this connection's: another may have extended it.
-        let known = self
-            .state
-            .lock()
-            .unwrap()
-            .folders
-            .get(&folder.name)
-            .cloned();
+        let (known, generation) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.folders.get(&folder.name).cloned(),
+                state.gmail_inbox_generation,
+            )
+        };
         let Some(mut known) = known else {
-            return Ok(true);
+            return Ok(Some(true));
         };
         if known.complete || known.oldest <= 1 {
-            return Ok(false);
+            return Ok(Some(false));
         }
         Self::select(connection, &folder.name)?;
+        if connection.validity != known.uid_validity {
+            // UID boundaries from the old validity cannot be used to extend this folder.
+            return Ok(self
+                .sync_folder_once(connection, folder, false)?
+                .map(|_| true));
+        }
         let (uids, whole) = uids_before(&mut connection.session, known.oldest, MORE)?;
         // What was indexed reached back to this date. A message found now that is newer
         // (moved or imported: an old UID's slot, a later date) sorts among rows already
@@ -2826,6 +2938,9 @@ impl Client {
             known.oldest = *first;
         }
         let rows = self.fetch_rows(connection, folder, &uids)?;
+        if connection.validity != known.uid_validity {
+            return Ok(None);
+        }
         let mut state = self.state.lock().unwrap();
         let mut noted = joined(
             &rows,
@@ -2834,19 +2949,19 @@ impl Client {
                 .values()
                 .flat_map(|other| other.messages.values()),
         );
-        for thread in &noted {
-            state.note(thread, Arrival::No);
-        }
         for (uid, entry) in rows {
-            if reached.is_some_and(|reached| entry.timestamp_ms >= reached)
-                && noted.insert(entry.thread.clone())
-            {
-                state.note(&entry.thread, Arrival::No);
+            if reached.is_some_and(|reached| entry.timestamp_ms >= reached) {
+                noted.insert(entry.thread.clone());
             }
             known.messages.insert(uid, entry);
         }
-        state.folders.insert(folder.name.clone(), known);
-        Ok(!uids.is_empty())
+        if !state.keep_folder(folder, known, self.servers.is_gmail(), generation, &[]) {
+            return Ok(None);
+        }
+        for thread in &noted {
+            state.note(thread, Arrival::No);
+        }
+        Ok(Some(!uids.is_empty()))
     }
 
     /// Fetches the list-row data of these messages, in batches. The folder is selected
@@ -3353,14 +3468,14 @@ impl Client {
     ) -> Result<bool> {
         let lock = self.folder_lock(&folder.name);
         let _indexing = lock.lock().unwrap();
-        let Some(known) = self
-            .state
-            .lock()
-            .unwrap()
-            .folders
-            .get(&folder.name)
-            .cloned()
-        else {
+        let (known, generation) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.folders.get(&folder.name).cloned(),
+                state.gmail_inbox_generation,
+            )
+        };
+        let Some(known) = known else {
             return Ok(false);
         };
         if known.whole() {
@@ -3407,11 +3522,14 @@ impl Client {
             return Ok(false);
         }
         let mut state = self.state.lock().unwrap();
-        let Some(known) = state
-            .folders
-            .get_mut(&folder.name)
-            .filter(|known| known.uid_validity == connection.validity)
+        let Some(known) = state.folder_for_read(&folder.name, connection.validity, generation)
         else {
+            // This extra search can wait until the conversation is opened again.
+            drop(state);
+            self.replies_searched
+                .lock()
+                .unwrap()
+                .forget_in(thread, &folder.name);
             return Ok(false);
         };
         known.messages.extend(rows);
@@ -4148,45 +4266,63 @@ impl Client {
         folder: &Folder,
         criteria: &str,
     ) -> Result<(Vec<(String, String)>, usize)> {
-        let found = Self::search_uids(connection, folder, criteria)?;
-        let matches = found.len();
-        // Indexed first when something is found there (its index is all or nothing), and
-        // left as it is when nothing is.
-        if matches == 0 {
-            return Ok((Vec::new(), 0));
-        }
-        self.ensure_indexed(connection, std::slice::from_ref(folder))?;
-        let mut found: Vec<u32> = found.into_iter().collect();
-        found.sort_unstable();
-        let found = &found[found.len().saturating_sub(SEARCH_MATCHES)..];
-        let missing: Vec<u32> = {
-            let state = self.state.lock().unwrap();
-            let known = state.folders.get(&folder.name);
-            found
+        loop {
+            crate::quota::go_on()?;
+            let generation = self.state.lock().unwrap().gmail_inbox_generation;
+            let found = Self::search_uids(connection, folder, criteria)?;
+            let validity = connection.validity;
+            let matches = found.len();
+            // Indexed first when something is found there (its index is all or nothing), and
+            // left as it is when nothing is.
+            if matches == 0 {
+                return Ok((Vec::new(), 0));
+            }
+            self.ensure_indexed(connection, std::slice::from_ref(folder))?;
+            if connection.validity != validity {
+                continue;
+            }
+            let renumbered = self
+                .state
+                .lock()
+                .unwrap()
+                .folders
+                .get(&folder.name)
+                .is_some_and(|known| known.uid_validity != validity);
+            if renumbered {
+                self.sync_folder(connection, folder)?;
+                continue;
+            }
+            let mut found: Vec<u32> = found.into_iter().collect();
+            found.sort_unstable();
+            let found = &found[found.len().saturating_sub(SEARCH_MATCHES)..];
+            let missing: Vec<u32> = {
+                let state = self.state.lock().unwrap();
+                let known = state.folders.get(&folder.name);
+                found
+                    .iter()
+                    .filter(|uid| known.is_none_or(|k| !k.messages.contains_key(uid)))
+                    .copied()
+                    .collect()
+            };
+            let rows = self.fetch_rows(connection, folder, &missing)?;
+            if connection.validity != validity {
+                continue;
+            }
+            let mut state = self.state.lock().unwrap();
+            let Some(known) = state.folder_for_read(&folder.name, validity, generation) else {
+                continue;
+            };
+            for (uid, entry) in rows {
+                known.messages.insert(uid, entry);
+            }
+            // Each message found: its thread, and the hash of its Message-ID (`message_hash`).
+            let messages = found
                 .iter()
-                .filter(|uid| known.is_none_or(|k| !k.messages.contains_key(uid)))
-                .copied()
-                .collect()
-        };
-        let rows = self.fetch_rows(connection, folder, &missing)?;
-        let mut state = self.state.lock().unwrap();
-        let known = state
-            .folders
-            .entry(folder.name.clone())
-            .or_insert_with(|| Indexed {
-                group: folder.group().map(str::to_string),
-                ..Default::default()
-            });
-        for (uid, entry) in rows {
-            known.messages.insert(uid, entry);
+                .filter_map(|uid| known.messages.get(uid))
+                .map(|entry| (entry.thread.clone(), message_hash(&entry.message_id)))
+                .collect();
+            return Ok((messages, matches));
         }
-        // Each message found: its thread, and the hash of its Message-ID (`message_hash`).
-        let messages = found
-            .iter()
-            .filter_map(|uid| known.messages.get(uid))
-            .map(|entry| (entry.thread.clone(), message_hash(&entry.message_id)))
-            .collect();
-        Ok((messages, matches))
     }
 
     // ---------------------------------------------------------------- changes
@@ -7370,19 +7506,20 @@ fn falls_short(fetched: &::imap::types::Fetches, highest: u64) -> bool {
     fetched.iter().filter_map(|f| f.mod_seq()).max() < Some(highest)
 }
 
-/// Takes out of the index the messages the server no longer has, noting their threads.
-fn drop_gone(known: &mut Indexed, present: &HashSet<u32>, touched: &mut Vec<(String, bool)>) {
+/// Takes out of the index the messages the server no longer has, noting their threads and
+/// returning their identities so Gmail's other indexed copies can lose the folder's label.
+fn drop_gone(
+    known: &mut Indexed,
+    present: &HashSet<u32>,
+    touched: &mut Vec<(String, bool)>,
+) -> Vec<(String, String)> {
     let gone: Vec<u32> = known
         .messages
         .keys()
         .filter(|uid| !present.contains(uid))
         .copied()
         .collect();
-    for uid in gone {
-        if let Some(entry) = known.messages.remove(&uid) {
-            touched.push((entry.thread, false));
-        }
-    }
+    drop_uids(known, &gone, touched)
 }
 
 /// How many threads a folder's `unseen` (STATUS UNSEEN) unread messages make, as the other
@@ -7413,23 +7550,78 @@ fn vanished(
         .collect()
 }
 
-/// Takes out of the index the messages the server said went, noting their threads.
+/// Takes out of the index the messages the server said went, as `drop_gone`.
 fn drop_vanished(
     known: &mut Indexed,
     gone: &[std::ops::RangeInclusive<u32>],
     touched: &mut Vec<(String, bool)>,
-) {
+) -> Vec<(String, String)> {
     let uids: Vec<u32> = known
         .messages
         .keys()
         .filter(|uid| gone.iter().any(|range| range.contains(uid)))
         .copied()
         .collect();
+    drop_uids(known, &uids, touched)
+}
+
+fn drop_uids(
+    known: &mut Indexed,
+    uids: &[u32],
+    touched: &mut Vec<(String, bool)>,
+) -> Vec<(String, String)> {
+    let mut removed = Vec::new();
     for uid in uids {
-        if let Some(entry) = known.messages.remove(&uid) {
-            touched.push((entry.thread, false));
+        if let Some(entry) = known.messages.remove(uid) {
+            touched.push((entry.thread.clone(), false));
+            removed.push((entry.thread, entry.message_id));
         }
     }
+    removed
+}
+
+/// Another copy of a removed message may be outside the Inbox index, among messages it
+/// could not read, or one that arrived since its last read. Confirm absence by Message-ID
+/// before changing that message's labels in other folders.
+/// One search for a batch of removals; a match is checked individually to find which
+/// message is still in Inbox. Known surviving copies need no search.
+fn confirmed_inbox_removals(
+    known: &Indexed,
+    removed: Vec<(String, String)>,
+    mut has_match: impl FnMut(&str) -> Result<bool>,
+) -> Result<Vec<(String, String)>> {
+    let present: HashSet<(&str, &str)> = known
+        .messages
+        .values()
+        .map(|entry| (entry.thread.as_str(), entry.message_id.as_str()))
+        .collect();
+    let candidates: Vec<_> = removed
+        .into_iter()
+        .filter(|(thread, id)| !present.contains(&(thread.as_str(), id.as_str())))
+        .filter_map(|identity| {
+            let id = quote(&identity.1).ok()?;
+            Some((identity, format!("HEADER Message-ID {id}")))
+        })
+        .collect();
+    let mut gone = Vec::new();
+    for batch in candidates.chunks(32) {
+        crate::quota::go_on()?;
+        let criteria = batch
+            .iter()
+            .map(|(_, criteria)| criteria.clone())
+            .reduce(|right, left| format!("OR {left} {right}"))
+            .expect("a chunk is nonempty");
+        if !has_match(&criteria)? {
+            gone.extend(batch.iter().map(|(identity, _)| identity.clone()));
+        } else if batch.len() > 1 {
+            for (identity, criteria) in batch {
+                if !has_match(criteria)? {
+                    gone.push(identity.clone());
+                }
+            }
+        }
+    }
+    Ok(gone)
 }
 
 /// The UIDs of the selected folder's newest `count` messages, oldest first, and whether
@@ -13652,6 +13844,237 @@ mod tests {
                 "SENT".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn gmail_remote_archive_does_not_reappear_from_an_older_all_mail_index() {
+        for vanished in [false, true] {
+            let client = Client::new(
+                String::new(),
+                String::new(),
+                crate::servers::gmail("ana@gmail.com"),
+                Credential::Password(String::new()),
+            );
+            let inbox = folder("INBOX", Role::Inbox);
+            let all = folder("[Gmail]/All Mail", Role::All);
+            let folders = vec![inbox.clone(), all.clone()];
+            *client.folders.lock().unwrap() = Some(folders.clone());
+
+            let thread = thread_id("<archive@example.com>");
+            let message = Entry {
+                labels: Some(vec!["INBOX".into(), label_id("Work")]),
+                ..entry("<archive@example.com>", &thread, 1_000, true)
+            };
+            // Another conversation may still be in the part of Inbox not indexed yet.
+            let older_thread = thread_id("<older@example.com>");
+            let older = Entry {
+                labels: Some(vec!["INBOX".into()]),
+                ..entry("<older@example.com>", &older_thread, 500, true)
+            };
+            let inbox_index = Indexed {
+                uid_validity: 7,
+                uid_next: 20,
+                oldest: 5,
+                messages: [(5, message.clone())].into_iter().collect(),
+                ..Default::default()
+            };
+            let all_index = Indexed {
+                uid_validity: 8,
+                uid_next: 20,
+                oldest: 1,
+                complete: true,
+                messages: [(10, message.clone()), (1, older)].into_iter().collect(),
+                ..Default::default()
+            };
+            {
+                let mut state = client.state.lock().unwrap();
+                assert!(state.keep_folder(&inbox, inbox_index.clone(), true, 0, &[]));
+                assert!(state.keep_folder(&all, all_index.clone(), true, 0, &[]));
+            }
+            let shown = Shown::new(View::Inbox, None, std::slice::from_ref(&inbox));
+            let done = Shown::new(View::Done, None, std::slice::from_ref(&all));
+            let list = |shown: &Shown<'_>, messages| {
+                client
+                    .rows(&folders, false, messages, shown, None, 50)
+                    .unwrap()
+            };
+            assert_eq!(list(&shown, false).len(), 2);
+
+            // Another device archives the message. The Inbox check has received the
+            // disappearance, while the background All Mail index still has its old labels.
+            let mut known = inbox_index;
+            let mut touched = Vec::new();
+            let removed = if vanished {
+                drop_vanished(&mut known, std::slice::from_ref(&(5..=5)), &mut touched)
+            } else {
+                drop_gone(&mut known, &HashSet::new(), &mut touched)
+            };
+            let removed = confirmed_inbox_removals(&known, removed, |_| Ok(false)).unwrap();
+            assert_eq!(touched, [(thread.clone(), false)]);
+            {
+                let mut state = client.state.lock().unwrap();
+                assert!(state.keep_folder(&inbox, known, true, 0, &removed));
+                // All Mail was being extended before the Inbox change landed. Its old
+                // snapshot cannot replace the corrected copy; a fresh read can land.
+                assert!(!state.keep_folder(&all, all_index, true, 0, &[]));
+                let corrected = state.folders[&all.name].clone();
+                assert!(state.keep_folder(&all, corrected, true, 1, &[]));
+            }
+            let row = client
+                .summaries(std::slice::from_ref(&thread), false)
+                .unwrap()
+                .pop()
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.labels, [label_id("Work")]);
+            let messages = client
+                .message_rows(std::slice::from_ref(&thread), false)
+                .unwrap()
+                .pop()
+                .unwrap()
+                .unwrap();
+            assert_eq!(messages[0].labels, [label_id("Work")]);
+            for messages in [false, true] {
+                let inbox_rows = list(&shown, messages);
+                assert_eq!(inbox_rows.len(), 1);
+                assert_eq!(crate::mail::thread_of_row(&inbox_rows[0].id), older_thread);
+                let done_rows = list(&done, messages);
+                assert_eq!(done_rows.len(), 1);
+                assert_eq!(crate::mail::thread_of_row(&done_rows[0].id), thread);
+            }
+
+            // The message moves back to Inbox with a new UID on another device.
+            let mut state = client.state.lock().unwrap();
+            let mut returned = state.folders[&inbox.name].clone();
+            returned.messages.insert(20, message);
+            assert!(state.keep_folder(&inbox, returned, true, 1, &[]));
+            drop(state);
+            assert_eq!(list(&shown, false).len(), 2);
+            assert!(list(&done, false).is_empty());
+        }
+    }
+
+    #[test]
+    fn gmail_inbox_reconciliation_only_removes_messages_confirmed_absent() {
+        let inbox = folder("INBOX", Role::Inbox);
+        let all = folder("[Gmail]/All Mail", Role::All);
+        let with_inbox = |id| Entry {
+            labels: Some(vec!["INBOX".into()]),
+            ..entry(id, "t", 1_000, true)
+        };
+        let first = with_inbox("<one@example.com>");
+        let second = with_inbox("<two@example.com>");
+        for gmail in [false, true] {
+            let mut state = State::default();
+            let mut known = Indexed {
+                uid_validity: 7,
+                uid_next: 20,
+                oldest: 5,
+                messages: [(5, first.clone()), (6, second.clone()), (7, second.clone())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            state.folders.insert(inbox.name.clone(), known.clone());
+            state.folders.insert(
+                all.name.clone(),
+                Indexed {
+                    messages: [(1, first.clone()), (2, second.clone())]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+            );
+            let removed = drop_gone(&mut known, &HashSet::from([7]), &mut Vec::new());
+            let removed = confirmed_inbox_removals(&known, removed, |_| Ok(false)).unwrap();
+            assert!(state.keep_folder(&inbox, known, gmail, 0, &removed));
+            let indexed = &state.folders[&all.name];
+            assert_eq!(in_gmail_inbox(&indexed.messages[&1]), !gmail);
+            assert!(in_gmail_inbox(&indexed.messages[&2]));
+            let generation = state.gmail_inbox_generation;
+            // A UIDVALIDITY reset can leave old messages outside the new index window.
+            // No confirmed disappearance means their labels remain intact.
+            assert!(state.keep_folder(
+                &inbox,
+                Indexed {
+                    uid_validity: 8,
+                    oldest: 10,
+                    ..Default::default()
+                },
+                gmail,
+                generation,
+                &[]
+            ));
+            assert!(in_gmail_inbox(&state.folders[&all.name].messages[&2]));
+        }
+    }
+
+    #[test]
+    fn a_gmail_inbox_removal_checks_for_copies_outside_the_index() {
+        let gone = ("t1".into(), "<gone@example.com>".into());
+        let still_here = ("t2".into(), "<still@example.com>".into());
+        for known in [
+            Indexed {
+                oldest: 5,
+                ..Default::default()
+            },
+            // Indexed to the end, but a message could not be read.
+            Indexed {
+                oldest: 1,
+                complete: true,
+                exists: Some(1),
+                ..Default::default()
+            },
+            // The counts agreed when the folder was selected, but a message can
+            // arrive while the index is being checked.
+            Indexed {
+                oldest: 1,
+                complete: true,
+                exists: Some(0),
+                ..Default::default()
+            },
+        ] {
+            // The batched search finds one copy outside the index. Looking for each
+            // in turn identifies which message still has its Inbox membership.
+            let (mut session, sent) = scripted(
+                "* SEARCH 3\r\na3 OK done\r\n* SEARCH\r\na4 OK done\r\n* SEARCH 3\r\na5 OK done\r\n",
+            );
+            let removed = confirmed_inbox_removals(
+                &known,
+                vec![gone.clone(), still_here.clone()],
+                |criteria| Ok(!session.uid_search(criteria)?.is_empty()),
+            )
+            .unwrap();
+            assert_eq!(removed.as_slice(), std::slice::from_ref(&gone));
+            let commands = String::from_utf8_lossy(&sent.lock().unwrap()).into_owned();
+            assert!(commands.contains("UID SEARCH OR HEADER Message-ID \"<still@example.com>\" HEADER Message-ID \"<gone@example.com>\""));
+        }
+
+        let empty = Indexed {
+            oldest: 1,
+            complete: true,
+            exists: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(
+            confirmed_inbox_removals(&empty, vec![gone.clone()], |_| Ok(false)).unwrap(),
+            [gone]
+        );
+    }
+
+    #[test]
+    fn an_index_read_cannot_land_in_a_renumbered_folder() {
+        let mut state = State::default();
+        let all = folder("[Gmail]/All Mail", Role::All);
+        let index = |validity| Indexed {
+            uid_validity: validity,
+            ..Default::default()
+        };
+        assert!(state.keep_folder(&all, index(7), true, 0, &[]));
+        assert!(state.folder_for_read(&all.name, 7, 0).is_some());
+        assert!(state.keep_folder(&all, index(8), true, 0, &[]));
+        assert!(state.folder_for_read(&all.name, 7, 0).is_none());
+        assert!(state.folder_for_read(&all.name, 8, 0).is_some());
     }
 
     #[test]
